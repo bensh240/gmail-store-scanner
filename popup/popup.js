@@ -141,7 +141,7 @@ function createStoreItem(store, context) {
       <div class="store-name">${escapeHtml(store.name)}</div>
       <div class="store-meta">${categoryEmoji} ${category}${store.addedAt ? ` · ${formatDate(store.addedAt)}` : ''}</div>
     </div>
-    <div class="store-actions">${getActionsHtml(context)}</div>
+    <div class="store-actions">${getActionsHtml(context, store)}</div>
   `;
 
   // Wire up buttons
@@ -158,18 +158,27 @@ function createStoreItem(store, context) {
   return item;
 }
 
-function getActionsHtml(context) {
+function getActionsHtml(context, store) {
+  const emailBtn = store.gmailUrl
+    ? `<a href="${store.gmailUrl}" target="_blank" class="btn btn-ghost btn-icon" title="Open source email">✉️</a>`
+    : '';
+
   if (context === 'pending') {
     return `
+      ${emailBtn}
       <button class="btn btn-success" title="Add to Watchlist">✓</button>
       <button class="btn btn-danger" title="Blacklist">✕</button>
     `;
   }
   if (context === 'watchlist') {
-    return `<button class="btn btn-danger btn-icon" title="Blacklist">🚫</button>`;
+    return `
+      ${emailBtn}
+      <button class="btn btn-danger btn-icon" title="Blacklist">🚫</button>
+    `;
   }
   if (context === 'blacklist') {
     return `
+      ${emailBtn}
       <button class="btn btn-success btn-sm" title="Move to Watchlist">↩</button>
       <button class="btn btn-ghost btn-sm" title="Remove">✕</button>
     `;

@@ -6,7 +6,6 @@
 const GMAIL_API_BASE = 'https://www.googleapis.com/gmail/v1/users/me';
 const CHECK_INTERVAL_MINUTES = 5;
 
-// ── Init ────────────────────────────────────────────────────
 chrome.runtime.onInstalled.addListener(async () => {
   console.log('[Scanner] Extension installed');
   await chrome.storage.local.set({
@@ -27,7 +26,6 @@ chrome.runtime.onStartup.addListener(() => {
   setupAlarm();
 });
 
-// ── Alarm (scheduled auto-scan) ─────────────────────────────
 function setupAlarm() {
   chrome.alarms.clearAll(() => {
     chrome.alarms.create('autoScan', { periodInMinutes: CHECK_INTERVAL_MINUTES });
@@ -41,7 +39,6 @@ chrome.alarms.onAlarm.addListener(async (alarm) => {
   await scanNewEmails();
 });
 
-// ── Messages from popup / content script ────────────────────
 chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
   (async () => {
     try {
@@ -50,24 +47,20 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
           const newResult = await scanNewEmails();
           sendResponse({ success: true, ...newResult });
           break;
-
         case 'SCAN_DATE_RANGE':
           const rangeResult = await scanDateRange(message.startDate, message.endDate);
           sendResponse({ success: true, ...rangeResult });
           break;
-
         case 'GET_AUTH_TOKEN':
           const token = await getAuthToken();
           sendResponse({ success: true, token });
           break;
-
         case 'UPDATE_INTERVAL':
           chrome.alarms.clear('autoScan', () => {
             chrome.alarms.create('autoScan', { periodInMinutes: message.minutes });
           });
           sendResponse({ success: true });
           break;
-
         default:
           sendResponse({ success: false, error: 'Unknown message type' });
       }
@@ -76,10 +69,9 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
       sendResponse({ success: false, error: err.message });
     }
   })();
-  return true; // keep channel open for async
+  return true;
 });
 
-// ── Auth ─────────────────────────────────────────────────────
 async function getAuthToken(interactive = true) {
   return new Promise((resolve, reject) => {
     chrome.identity.getAuthToken({ interactive }, (token) => {
@@ -92,15 +84,14 @@ async function getAuthToken(interactive = true) {
   });
 }
 
-// ── Scan new emails (since last check) ──────────────────────
 async function scanNewEmails() {
-  const token = await getAuthToken(false).catch(() => null);
+  const token = await getAuthToken(true).catch(() => null);
   if (!token) return { count: 0, newStores: [] };
 
   const { lastCheckedAt } = await chrome.storage.local.get('lastCheckedAt');
   const after = lastCheckedAt
     ? Math.floor(new Date(lastCheckedAt).getTime() / 1000)
-    : Math.floor(Date.now() / 1000) - 60 * 60 * 24; // last 24h on first run
+    : Math.floor(Date.now() / 1000) - 60 * 60 * 24;
 
   const query = `after:${after}`;
   const result = await fetchAndProcess(token, query);
@@ -115,18 +106,14 @@ async function scanNewEmails() {
   return result;
 }
 
-// ── Scan date range (manual scan) ───────────────────────────
 async function scanDateRange(startDate, endDate) {
   const token = await getAuthToken(true);
-
   const afterTs = Math.floor(new Date(startDate).getTime() / 1000);
   const beforeTs = Math.floor(new Date(endDate).getTime() / 1000) + 86400;
   const query = `after:${afterTs} before:${beforeTs}`;
-
   return await fetchAndProcess(token, query, true);
 }
 
-// ── Core: fetch emails + extract stores ─────────────────────
 async function fetchAndProcess(token, query, isManual = false) {
   const { blacklist = [], watchlist = [] } = await chrome.storage.local.get(['blacklist', 'watchlist']);
   const knownStores = new Set([
@@ -134,57 +121,60 @@ async function fetchAndProcess(token, query, isManual = false) {
     ...watchlist.map((s) => s.name.toLowerCase()),
   ]);
 
-  // 1. List email IDs
   const listRes = await gmailFetch(token, `/messages?q=${encodeURIComponent(query)}&maxResults=100`);
   const messages = listRes.messages || [];
 
   if (messages.length === 0) return { count: 0, newStores: [], emailsScanned: 0 };
 
-  // 2. Fetch email subjects + snippets (batch-style, sequential for rate limits)
-  const emailTexts = [];
+  // שומר id + gmailUrl ביחד עם הטקסט
+  const emailsWithIds = [];
   for (const msg of messages.slice(0, 100)) {
     const detail = await gmailFetch(token, `/messages/${msg.id}?format=metadata&metadataHeaders=From&metadataHeaders=Subject`);
     const subject = getHeader(detail, 'Subject') || '';
     const from = getHeader(detail, 'From') || '';
     const snippet = detail.snippet || '';
-    emailTexts.push(`From: ${from}\nSubject: ${subject}\nSnippet: ${snippet}`);
+    emailsWithIds.push({
+      id: msg.id,
+      gmailUrl: `https://mail.google.com/mail/u/0/#inbox/${msg.id}`,
+      text: `From: ${from}\nSubject: ${subject}\nSnippet: ${snippet}`,
+    });
   }
 
-  // 3. Extract stores using Claude AI
   const { settings } = await chrome.storage.local.get('settings');
   let extractedStores = [];
 
   if (settings?.claudeApiKey) {
-    extractedStores = await extractStoresWithClaude(emailTexts, settings.claudeApiKey);
+    extractedStores = await extractStoresWithClaude(emailsWithIds, settings.claudeApiKey);
   } else {
-    extractedStores = extractStoresWithRegex(emailTexts);
+    extractedStores = extractStoresWithRegex(emailsWithIds);
   }
 
-  // 4. Filter out already known stores
   const newStores = extractedStores.filter(
     (s) => !knownStores.has(s.name.toLowerCase())
   );
 
-  // 5. Save as pending (user will decide watchlist/blacklist)
   if (newStores.length > 0) {
     const { pendingStores = [] } = await chrome.storage.local.get('pendingStores');
     const merged = mergeStores(pendingStores, newStores);
     await chrome.storage.local.set({ pendingStores: merged });
   }
 
-  // 6. Append to scan log
   await appendScanLog({ query, emailsScanned: messages.length, newStoresFound: newStores.length, isManual });
 
   return { count: newStores.length, newStores, emailsScanned: messages.length };
 }
 
-// ── Claude AI extraction ─────────────────────────────────────
-async function extractStoresWithClaude(emailTexts, apiKey) {
+async function extractStoresWithClaude(emailsWithIds, apiKey) {
   const batchSize = 20;
   const allStores = [];
 
-  for (let i = 0; i < emailTexts.length; i += batchSize) {
-    const batch = emailTexts.slice(i, i + batchSize).join('\n---\n');
+  for (let i = 0; i < emailsWithIds.length; i += batchSize) {
+    const batch = emailsWithIds.slice(i, i + batchSize);
+
+    // מתייג כל מייל עם אינדקס כדי לשייך חנות למקורה
+    const batchText = batch
+      .map((e, idx) => `[EMAIL_${idx}]\n${e.text}`)
+      .join('\n---\n');
 
     const response = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -199,14 +189,17 @@ async function extractStoresWithClaude(emailTexts, apiKey) {
         messages: [
           {
             role: 'user',
-            content: `Extract all store/brand/company names from these emails. Return ONLY a JSON array like:
-[{"name": "StoreName", "category": "fashion/food/tech/other", "confidence": "high/medium/low"}]
+            content: `Extract all store/brand/company names from these emails.
+Each email is labeled [EMAIL_0], [EMAIL_1], etc.
+Return ONLY a JSON array like:
+[{"name": "StoreName", "category": "fashion/food/tech/other", "confidence": "high/medium/low", "emailIndex": 0}]
 
-Do not include: personal names, email providers, generic words.
-Only include actual commercial stores or brands.
+- emailIndex = the number from [EMAIL_N] where the store was found
+- Do not include personal names, email providers, or generic words
+- Only include actual commercial stores or brands
 
 Emails:
-${batch}
+${batchText}
 
 Return ONLY the JSON array, no explanation.`,
           },
@@ -225,7 +218,16 @@ Return ONLY the JSON array, no explanation.`,
     try {
       const cleaned = text.replace(/```json|```/g, '').trim();
       const stores = JSON.parse(cleaned);
-      allStores.push(...stores);
+
+      for (const store of stores) {
+        const emailIdx = store.emailIndex ?? 0;
+        const source = batch[emailIdx];
+        if (source) {
+          store.gmailUrl = source.gmailUrl;
+        }
+        delete store.emailIndex;
+        allStores.push(store);
+      }
     } catch (e) {
       console.error('[Claude] Parse error:', e);
     }
@@ -234,21 +236,25 @@ Return ONLY the JSON array, no explanation.`,
   return deduplicateStores(allStores);
 }
 
-// ── Regex fallback extraction ────────────────────────────────
-function extractStoresWithRegex(emailTexts) {
+function extractStoresWithRegex(emailsWithIds) {
   const storePatterns = [
     /(?:from|by|at|shop at|order from|receipt from)\s+([A-Z][a-zA-Z0-9\s&.'-]{2,30})/gi,
     /([A-Z][a-zA-Z0-9&.'-]+(?:\s[A-Z][a-zA-Z0-9&.'-]+)?)\s+(?:order|receipt|purchase|invoice|confirmation)/gi,
   ];
 
   const found = new Map();
-  for (const text of emailTexts) {
+  for (const email of emailsWithIds) {
     for (const pattern of storePatterns) {
-      const matches = [...text.matchAll(pattern)];
+      const matches = [...email.text.matchAll(pattern)];
       for (const match of matches) {
         const name = match[1].trim();
         if (name.length > 2 && name.length < 40) {
-          found.set(name.toLowerCase(), { name, category: 'other', confidence: 'low' });
+          found.set(name.toLowerCase(), {
+            name,
+            category: 'other',
+            confidence: 'low',
+            gmailUrl: email.gmailUrl,
+          });
         }
       }
     }
@@ -257,7 +263,6 @@ function extractStoresWithRegex(emailTexts) {
   return Array.from(found.values());
 }
 
-// ── Helpers ──────────────────────────────────────────────────
 async function gmailFetch(token, path) {
   const res = await fetch(`${GMAIL_API_BASE}${path}`, {
     headers: { Authorization: `Bearer ${token}` },
@@ -292,7 +297,7 @@ function mergeStores(existing, incoming) {
 async function appendScanLog(entry) {
   const { scanLog = [] } = await chrome.storage.local.get('scanLog');
   scanLog.unshift({ ...entry, timestamp: new Date().toISOString() });
-  await chrome.storage.local.set({ scanLog: scanLog.slice(0, 50) }); // keep last 50
+  await chrome.storage.local.set({ scanLog: scanLog.slice(0, 50) });
 }
 
 function updateBadge(count) {
@@ -305,7 +310,7 @@ function showNotification(stores) {
   const more = stores.length > 3 ? ` +${stores.length - 3} more` : '';
   chrome.notifications.create({
     type: 'basic',
-    iconUrl: 'icons/icon48.png',
+    iconUrl: chrome.runtime.getURL('icons/icon48.png'),
     title: `${stores.length} new store${stores.length > 1 ? 's' : ''} found`,
     message: `${names}${more}`,
   });
