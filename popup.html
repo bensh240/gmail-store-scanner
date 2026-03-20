@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gmail Store Scanner</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <span class="logo">🛍️</span>
+        <span class="title">Store Scanner</span>
+      </div>
+      <button id="btnAutoScan" class="badge badge-active" title="Toggle auto-scan">
+        Auto: ON
+      </button>
+    </header>
+
+    <!-- Tabs -->
+    <nav class="tabs">
+      <button class="tab active" data-tab="pending">
+        Pending <span id="pendingCount" class="count">0</span>
+      </button>
+      <button class="tab" data-tab="watchlist">
+        Watchlist <span id="watchlistCount" class="count">0</span>
+      </button>
+      <button class="tab" data-tab="scan">Scan</button>
+      <button class="tab" data-tab="settings">Settings</button>
+    </nav>
+
+    <!-- Tab: Pending -->
+    <div id="tab-pending" class="tab-content active">
+      <div class="section-header">
+        <span>New stores found — decide what to do:</span>
+        <div class="actions-row">
+          <button id="btnAddAll" class="btn btn-sm btn-primary">+ All to Watchlist</button>
+          <button id="btnClearPending" class="btn btn-sm btn-ghost">Clear</button>
+        </div>
+      </div>
+      <div id="pendingList" class="store-list"></div>
+      <div id="pendingEmpty" class="empty-state">
+        <span>🎉</span>
+        <p>No pending stores. Run a scan to find new ones!</p>
+      </div>
+    </div>
+
+    <!-- Tab: Watchlist -->
+    <div id="tab-watchlist" class="tab-content">
+      <div class="section-header">
+        <span>Stores you're tracking</span>
+        <button id="btnExport" class="btn btn-sm btn-ghost">Export CSV</button>
+      </div>
+      <div id="watchlistList" class="store-list"></div>
+      <div id="watchlistEmpty" class="empty-state">
+        <span>📋</span>
+        <p>No stores in watchlist yet.</p>
+      </div>
+    </div>
+
+    <!-- Tab: Scan -->
+    <div id="tab-scan" class="tab-content">
+      <!-- Auto scan trigger -->
+      <div class="card">
+        <div class="card-title">Quick Scan</div>
+        <p class="card-desc">Scan emails from the last 24 hours</p>
+        <button id="btnQuickScan" class="btn btn-primary btn-full">
+          🔍 Scan New Emails
+        </button>
+      </div>
+
+      <!-- Manual date range scan -->
+      <div class="card">
+        <div class="card-title">Date Range Scan</div>
+        <p class="card-desc">Scan all emails within a specific period</p>
+        <div class="form-row">
+          <div class="form-group">
+            <label>From</label>
+            <input type="date" id="scanFrom" />
+          </div>
+          <div class="form-group">
+            <label>To</label>
+            <input type="date" id="scanTo" />
+          </div>
+        </div>
+        <button id="btnRangeScan" class="btn btn-primary btn-full">
+          📅 Scan Date Range
+        </button>
+        <!-- Progress -->
+        <div id="scanProgress" class="progress-wrap hidden">
+          <div class="progress-bar">
+            <div id="progressFill" class="progress-fill"></div>
+          </div>
+          <p id="progressLabel" class="progress-label">Scanning...</p>
+        </div>
+      </div>
+
+      <!-- Scan log -->
+      <div class="card">
+        <div class="card-title">Scan History</div>
+        <div id="scanLog" class="log-list"></div>
+      </div>
+    </div>
+
+    <!-- Tab: Settings -->
+    <div id="tab-settings" class="tab-content">
+      <div class="card">
+        <div class="card-title">Claude AI API Key</div>
+        <p class="card-desc">Required for smart store detection</p>
+        <input type="password" id="claudeApiKey" class="input" placeholder="sk-ant-api03-..." />
+        <button id="btnSaveKey" class="btn btn-primary btn-full mt-8">Save Key</button>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Auto Scan Interval</div>
+        <select id="scanInterval" class="input">
+          <option value="5">Every 5 minutes</option>
+          <option value="15">Every 15 minutes</option>
+          <option value="30">Every 30 minutes</option>
+          <option value="60">Every hour</option>
+        </select>
+      </div>
+
+      <div class="card">
+        <div class="card-title">Blacklist</div>
+        <p class="card-desc">Stores you never want to see again</p>
+        <div id="blacklistList" class="store-list compact"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="popup.js"></script>
+</body>
+</html>
